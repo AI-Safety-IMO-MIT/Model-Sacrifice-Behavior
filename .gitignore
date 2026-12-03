@@ -16,3 +16,4 @@ project/model_training/
 /self_sacrifice/
 run_result/self_sacrifice/interp/activations/
 run_result/self_sacrifice/interp/sae/acts.npz
+run_result/self_sacrifice/interp/utility/acts.npy
