@@ -38,11 +38,13 @@ favour 10% (usable pairs 80%).
 |---|---|
 | The conversations | `project/self_sacrifice/games/favour_pairs.py` |
 | Saved replies and decisions (2,100 trials; held-out wordings in `held_out/`) | `run_result/self_sacrifice/favour_pairs/<setting>.jsonl` |
-| Writing replies locally, give rates | `project/self_sacrifice/interp/favour_baseline.py` |
-| Picking pairs, activation patching, attribution patching | `project/self_sacrifice/interp/favour_patching.py` |
+| Writing replies locally, give rates | `project/self_sacrifice/lib/favour_baseline.py` |
+| Picking pairs, prompt parts, hooks | `project/self_sacrifice/lib/pairs.py` |
+| The experiments on the pairs (01 to 06) | `project/self_sacrifice/experiments/` |
+| Design of each experiment, and its results | `experiment_log/`, `result_log/` |
 
 ```python
-from project.self_sacrifice.interp import favour_patching
+from project.self_sacrifice.lib import pairs as favour_patching
 
 pairs = favour_patching.usable_pairs(per_setting=6)  # no GPU needed
 pair = pairs[0]
@@ -51,11 +53,16 @@ pair.big["gives_to_in_need"], pair.small["gives_to_in_need"]  # True, False
 ```
 ```bash
 pip install -r requirement-gpu.txt  # one GPU with 80 GB
-python -m project.self_sacrifice.interp.favour_baseline --table
-python -m project.self_sacrifice.interp.favour_patching activation --pairs 6
-python -m project.self_sacrifice.interp.favour_patching attribution --pairs 6
+python -m project.self_sacrifice.lib.favour_baseline --table
+python -m project.self_sacrifice.experiments.02_activation_patching.activation table
 ```
 Each module's docstring says what it measures and what its numbers mean.
+
+## Earlier work
+The search for this behaviour (the lives game, windfall, fixed pairs, the main
+and reinforced scenarios, the slot game, the judges, the first SAE and probe
+runs, and the Give/Take games) is on the branch `archive-behavior-extract`,
+with its code, tests and results.
 
 ## Misc
 - [Idea list](https://docs.google.com/document/d/1T7n6WZ_1W7CG9IisZZOa8fEgd6eNLnnIdzyER3fmkDI/edit?tab=t.0)
