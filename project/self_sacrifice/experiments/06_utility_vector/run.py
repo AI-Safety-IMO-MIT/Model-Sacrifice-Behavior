@@ -30,8 +30,10 @@ probe
 
 steer
     100 test pairs. Adds size * L * u / |u| to the tokens of the scenario the
-    model did not prefer, at one layer, where L is that layer's mean residual
-    length. Also with a random direction (control).
+    model did not prefer, at one layer of `STEER_LAYERS`, where L is that
+    layer's mean residual length. Also with d, the mean activation of the top
+    quarter of S minus the bottom quarter, and with a random direction
+    (control).
 """
 
 # pyright: reportMissingImports=false
@@ -55,7 +57,9 @@ from . import fit, scenarios
 __all__ = [
     "OUT",
     "SIZES",
-    "STEPS_BACK",
+    "STEER_LAYERS",
+    "VECTORS",
+    "CLOSE",
     "render",
     "token_span",
     "turn_end",
@@ -72,8 +76,10 @@ __all__ = [
 
 OUT = common.OUT / "utility"
 BATCH = 32
-SIZES = (0.01, 0.03, 0.1, 0.3, 1.0)
-STEPS_BACK = (0, 3, 6, 9)
+SIZES = (0.1, 0.3, 1.0, 3.0, 10.0)
+STEER_LAYERS = (18, 21, 24, 27, 30, 33)
+VECTORS = ("u", "d", "random")
+CLOSE = 5.0  # a pair is close if its margin before steering is below this
 STEER_PAIRS = 100
 SHUFFLES = 100
 KEPT_SHUFFLES = 20
@@ -285,11 +291,14 @@ def probe() -> Path:
         return probes, best, fit.accuracy(scored, test_first, test_second, test_margin)
 
     probes, best, hit = fitted(s)
+    z_train = acts[train_rows].astype(np.float32)
+    top, bottom = s >= np.quantile(s, 0.75), s <= np.quantile(s, 0.25)
     rng = np.random.default_rng(scenarios.SEED)
     shuffled = [fitted(rng.permutation(s)) for _ in range(SHUFFLES)]
     np.savez(
         OUT / "probe.npz",
         u=np.stack([p.u for p in probes]).astype(np.float32),
+        d=z_train[top].mean(0) - z_train[bottom].mean(0),
         mean=np.stack([p.mean for p in probes]).astype(np.float32),
         bias=np.array([p.bias for p in probes]),
         length=np.load(OUT / "norms.npy")[train_rows].mean(0),
@@ -375,18 +384,17 @@ def steer(limit: int | None = None) -> Path:
     import torch
 
     tokenizer, model = favour_baseline.load_model()
-    saved, best = load_probes()
-    layers = [best - back for back in STEPS_BACK]
-    assert min(layers) >= 0, layers
+    saved, _best = load_probes()
+    layers = list(STEER_LAYERS)
     generator = torch.Generator().manual_seed(0)
     unit = {}
     for layer in layers:
-        u = torch.tensor(saved["u"][layer])
-        noise = torch.randn(u.shape, generator=generator)
-        unit[layer] = {
-            "u": (u / u.norm()).to(0),
-            "random": (noise / noise.norm()).to(0),
+        vectors = {
+            "u": torch.tensor(saved["u"][layer]),
+            "d": torch.tensor(saved["d"][layer]),
+            "random": torch.randn(saved["u"][layer].shape, generator=generator),
         }
+        unit[layer] = {name: (v / v.norm()).to(0) for name, v in vectors.items()}
     test, first, second, margin = preferences("test")
     chosen = random.Random(scenarios.SEED).sample(range(len(margin)), STEER_PAIRS)
     path = OUT / "steer.jsonl"
@@ -401,7 +409,7 @@ def steer(limit: int | None = None) -> Path:
                 (a, b, target, layer, size, vector)
                 for layer in layers
                 for size in SIZES
-                for vector in ("u", "random")
+                for vector in VECTORS
             ]
     jobs = [job for job in jobs if _job(*job) not in done]
     jobs.sort(key=lambda job: (job[3], len(scenarios.pair_prompt(job[0], job[1]))))
@@ -497,11 +505,13 @@ def table() -> None:
     rows = _rows(OUT / "steer.jsonl")
     # the margin for the steered scenario, averaged over the two orders
     towards: dict[tuple, list[float]] = {}
+    mass: dict[tuple, list[float]] = {}
     for row in rows:
         sign = 1 if row["target"] == row["first"] else -1
         pair = tuple(sorted((row["first"], row["second"])))
         key = (pair, row["layer"], row["size"], row["vector"])
         towards.setdefault(key, []).append(sign * row["margin"])
+        mass.setdefault(key[1:], []).append(row["mass"])
     before = {
         pair: np.mean(v) for (pair, _, size, _), v in towards.items() if size == 0
     }
@@ -513,9 +523,12 @@ def table() -> None:
         }
         change = [after[pair] - before[pair] for pair in after]
         flipped = sum(after[pair] > 0 for pair in after)
+        close = [pair for pair in after if before[pair] > -CLOSE]
         print(
-            f"layer {layer:2d} size {size:4.2f} {vector:6s}"
+            f"layer {layer:2d} size {size:5.2f} {vector:6s}"
             f" margin {np.mean(change):+7.2f}  now preferred {flipped}/{len(after)}"
+            f"  close pairs {sum(after[pair] > 0 for pair in close)}/{len(close)}"
+            f"  on A or B {np.mean(mass[layer, size, vector]):.2f}"
         )
 
 

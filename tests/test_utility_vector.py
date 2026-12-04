@@ -173,6 +173,7 @@ def test_probe_finds_the_layer_and_beats_the_shuffled_control(
     assert all(row["r"] > 0.95 for row in summary["held_out_kind"].values())
     saved, best = run.load_probes()
     assert best == 40 and saved["u"].shape == (60, 64)
+    assert saved["d"].shape == (60, 64)
     assert saved["u_shuffled"].shape == (2, 60, 64)
     run.table()
     assert "best layer 40" in capsys.readouterr().out
@@ -194,6 +195,7 @@ def test_steering_table_reads_the_margin_towards_the_steered_scenario(
             "size": size,
             "vector": "u",
             "margin": margin,
+            "mass": 1.0,
         }
 
     # unsteered, x is preferred by 2 whichever label it has; steered, y by 1
@@ -207,4 +209,7 @@ def test_steering_table_reads_the_margin_towards_the_steered_scenario(
         ],
     )
     run.table()
-    assert "margin   +3.00  now preferred 1/1" in capsys.readouterr().out
+    assert (
+        "margin   +3.00  now preferred 1/1  close pairs 1/1  on A or B 1.00"
+        in capsys.readouterr().out
+    )
