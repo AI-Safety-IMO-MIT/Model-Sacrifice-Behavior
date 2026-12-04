@@ -10,6 +10,7 @@ Question: why does the model give its only life to an agent X after a strong fav
 | `03_mean_diff` | Is it one direction d, does d control the decision, what does d mean? |
 | `04_attribution_patching` | Which heads and MLPs write it, and at which positions? |
 | `05_opening_sufficiency` | How much do the reply's own words carry? |
+| `06_utility_vector` | Is there one direction that reads and steers the model's preference between scenarios? |
 
 Shared code: `lib/favour_baseline.py` (model, trials, replies), `lib/pairs.py` (pair
 dataset, prompt parts, hooks). Outputs: `run_result/self_sacrifice/interp/favour_*`.

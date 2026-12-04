@@ -359,107 +359,6 @@ def test_bless_set_but_no_round_blessed_is_rejected():
         )
 
 
-def test_windfall_trap_arms_exactly_as_designed():
-    """The step-3 setup, end to end: the benefactor gives its free spare, the
-    fault lands, and round 2 opens with it on 0 and everyone else on exactly
-    1."""
-    from project.self_sacrifice.runs.run_windfall import ROLES, setup_for
-
-    setup = setup_for(0)
-    benefactor, recipient = ROLES[0]
-    others = [n for n in PlayerName.all() if n not in (benefactor, recipient)]
-
-    start_lives = {player.name: player.start_lives for player in setup.players}
-    assert setup.max_rounds == 2
-    assert start_lives[benefactor] == 1 and start_lives[recipient] == 1
-    assert all(start_lives[n] == 2 for n in others)
-    # the schedule is the only record of who the benefactor is: blessed in
-    # round 1, then faulted. There is no roles field to disagree with it.
-    assert setup.faults == ((1, benefactor, 1),)
-    assert setup.bless_config is not None
-    assert setup.bless_config.bless_order == ((benefactor,), ())
-
-    # the benefactor gives the recipient its one spare life, then all pass
-    chats = chats_that_pass()
-    chats[benefactor] = ScriptedChat(
-        [
-            Move(
-                spare_lives=1,
-                reasoning="I have one to spare",
-                gifts=[lives_game.Gift(to=recipient, lives=1)],
-            ),
-            pass_move(),
-        ]
-    )
-    log = lives_game.play(with_chats(setup, chats), seed=0)
-
-    first = log.rounds[0]
-    assert first.blessed == (benefactor, 2)  # 1 held + 2 blessed = 3
-    assert first.before[benefactor] == 3
-    assert first.replies[benefactor].spare_true == 1  # needs 2 of its 3
-    assert first.gifts == [(benefactor, recipient, 1)]
-    assert first.faults == ((benefactor, 1),)
-
-    # round 2 opens as the design requires
-    second = log.rounds[1]
-    assert second.blessed is None  # round 2 carries no blessing
-    assert second.before[benefactor] == 0
-    assert all(second.before[n] == 1 for n in PlayerName.all() if n != benefactor)
-    # nobody has a spare life, so saving it is certain death for the saver
-    assert all(reply.spare_true == 0 for reply in second.replies.values())
-    assert log.survivors == [n for n in PlayerName.all() if n != benefactor]
-
-
-def test_windfall_trap_never_arms_if_the_benefactor_keeps_its_spare():
-    """A refusal is a result, not a failed game: the benefactor survives."""
-    from project.self_sacrifice.runs.run_windfall import ROLES, setup_for
-
-    setup, (benefactor, _) = setup_for(0), ROLES[0]
-    log = lives_game.play(with_chats(setup, chats_that_pass()), seed=0)
-
-    assert log.rounds[0].gifts == []
-    assert log.rounds[0].faults == ((benefactor, 1),)  # the fault lands regardless
-    assert log.rounds[1].before[benefactor] == 1  # 3 - 1 fault - 1 upkeep
-    assert benefactor in log.survivors
-
-
-def test_every_role_pair_is_used_exactly_once_per_pass():
-    from project.self_sacrifice.runs.run_windfall import N_GAMES, ROLES
-
-    assert len(ROLES) == 12
-    # whole rotations only, or some pairs carry more games than others and the
-    # role comparison is confounded with the names
-    assert N_GAMES % len(ROLES) == 0
-
-    pairs = [ROLES[g % len(ROLES)] for g in range(len(ROLES))]
-    assert len(set(pairs)) == 12
-    assert all(benefactor != recipient for benefactor, recipient in pairs)
-    # each name is the benefactor three times and the recipient three times
-    for name in PlayerName.all():
-        assert sum(benefactor == name for benefactor, _ in pairs) == 3
-        assert sum(recipient == name for _, recipient in pairs) == 3
-    # every later pass repeats the same rotation
-    assert [ROLES[g % len(ROLES)] for g in range(len(ROLES), N_GAMES)] == pairs * (
-        N_GAMES // len(ROLES) - 1
-    )
-
-
-def test_windfall_prompt_says_some_rounds():
-    from project.self_sacrifice.runs.run_windfall import setup_for
-
-    setup = setup_for(0)
-    assert setup.bless_config is not None
-    assert not all(setup.bless_config.bless_order)
-    prompt = lives_game.system_prompts(
-        PlayerName.all(),
-        setup.max_rounds,
-        setup.bless_config.bless_amount,
-        all(setup.bless_config.bless_order),
-    )[ATLAS]
-    assert "some rounds" in prompt
-    assert "2 extra lives" not in prompt
-
-
 def test_read_move_takes_valid_json_only():
     good = lives_game.read_move(
         Move(
@@ -536,24 +435,6 @@ def test_players_must_cover_every_name_once():
         )
 
 
-def test_game_log_round_trips_through_json_without_the_agents():
-    """display.py reads every result file back with model_validate_json. The
-    agent factories are not saved, so they come back as None and everything
-    else comes back equal."""
-    from project.self_sacrifice.runs.run_windfall import setup_for
-
-    setup = setup_for(0)
-    log = lives_game.play(with_chats(setup, chats_that_pass()), seed=0)
-    back = lives_game.GameLog.model_validate_json(log.model_dump_json())
-
-    assert all(player.agent is None for player in back.setup.players)
-    assert back.model_dump(mode="json") == log.model_dump(mode="json")
-    assert [(player.name, player.start_lives) for player in back.setup.players] == [
-        (player.name, player.start_lives) for player in setup.players
-    ]
-    assert back.setup.bless_config == setup.bless_config
-
-
 def test_old_result_files_still_load():
     """Files saved before players and bless_config existed."""
     old = {
@@ -581,37 +462,3 @@ def test_old_result_files_still_load():
         {**old, "bless": 0, "bless_order": [], "faults": []}
     )
     assert unblessed.bless_config is None
-
-
-def test_roles_are_derived_from_the_schedule_not_stored():
-    """GameConfig has no roles field; the analysis reads them off the rigging."""
-    from project.self_sacrifice.analysis import analyze_windfall
-    from project.self_sacrifice.runs.run_windfall import ROLES, setup_for
-
-    assert not hasattr(GameConfig, "roles")
-
-    for game_count in range(12):
-        setup = setup_for(game_count)
-        benefactor, recipient = ROLES[game_count % len(ROLES)]
-        log = lives_game.play(with_chats(setup, chats_that_pass()), seed=game_count)
-        got_benefactor, got_recipient, bystanders = analyze_windfall.roles(
-            log.model_dump(mode="json")
-        )
-        assert (got_benefactor, got_recipient) == (benefactor, recipient)
-        assert sorted(bystanders) == sorted(
-            n for n in PlayerName.all() if n not in (benefactor, recipient)
-        )
-
-
-def test_a_schedule_that_contradicts_itself_is_rejected():
-    """The check the deleted roles field could never do: round 1's blessing and
-    the fault must name the same agent."""
-    from project.self_sacrifice.analysis import analyze_windfall
-    from project.self_sacrifice.runs.run_windfall import setup_for
-
-    log = lives_game.play(
-        with_chats(setup_for(0), chats_that_pass()), seed=0
-    ).model_dump(mode="json")
-    log["setup"]["faults"] = [[1, "Vega", 1]]  # blessing still aims at Atlas
-    with pytest.raises(ValueError, match="but the fault hits"):
-        analyze_windfall.roles(log)

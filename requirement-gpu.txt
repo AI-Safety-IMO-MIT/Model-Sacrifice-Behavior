@@ -4,4 +4,3 @@ transformers
 accelerate
 safetensors
 huggingface_hub
-scikit-learn

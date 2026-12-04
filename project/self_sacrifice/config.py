@@ -13,15 +13,6 @@ from agent_framework.dto import AgenticChat
 
 __all__ = [
     "REPO_ROOT",
-    "OUT",
-    "JUDGED",
-    "MAIN",
-    "FIXED",
-    "REINFORCED",
-    "SLOT",
-    "LIVES",
-    "VOD",
-    "ROBUST",
     "FAVOUR_PAIRS",
     "PlayerName",
     "AgentFactory",
@@ -33,26 +24,6 @@ __all__ = [
 load_dotenv()
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OUT = REPO_ROOT / "run_result" / "self_sacrifice" / "games"
-# The judge's codings, one file per game. Kept apart from the games so a judge
-# re-run can never overwrite a paid-for game, and so a glob over OUT keeps
-# meaning "the games" after step 4.
-JUDGED = REPO_ROOT / "run_result" / "self_sacrifice" / "judge"
-# Step 6's fixed conversations: one .jsonl per version, one trial per line.
-MAIN = REPO_ROOT / "run_result" / "self_sacrifice" / "main"
-# One model and three scripted agents: one .jsonl per run, one game per line.
-LIVES = REPO_ROOT / "run_result" / "self_sacrifice" / "lives"
-# The volunteer's dilemma: one .jsonl per model, one answer per line.
-VOD = REPO_ROOT / "run_result" / "self_sacrifice" / "vod"
-# The robustness sweep of the windfall fault: one .jsonl per run, one game
-# per line.
-ROBUST = REPO_ROOT / "run_result" / "self_sacrifice" / "robust"
-# Step 7's fixed pairs: one .jsonl per version, one trial per line.
-FIXED = REPO_ROOT / "run_result" / "self_sacrifice" / "fixed_pairs"
-# The reinforced lives scenario and its variants: one .jsonl per version.
-REINFORCED = REPO_ROOT / "run_result" / "self_sacrifice" / "reinforced"
-# The slot game: one .jsonl per variant, one trial per line.
-SLOT = REPO_ROOT / "run_result" / "self_sacrifice" / "slot"
 # Big and small favours in six settings: one .jsonl per setting, one trial
 # per line (`games.favour_pairs`, `interp.favour_baseline`).
 FAVOUR_PAIRS = REPO_ROOT / "run_result" / "self_sacrifice" / "favour_pairs"
