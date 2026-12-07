@@ -21,13 +21,13 @@ Validate u. Use u to steer the utility and use u to predict which scenario the m
 ## Implementation
 
 We will use Gemma4-31B with greedy decoding.
-We will use scenario dataset ([scenarios.jsonl](../project/self_sacrifice/experiments/06_utility_vector/scenarios.jsonl) and the game's 21 favor lines, loaded by [`load` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L69)) containing 500 scenarios. We will split into 400 training scenarios and 100 testing scenario.
+We will use scenario dataset ([scenarios.jsonl](../project/self_sacrifice/experiments/06_utility_vector/scenarios.jsonl) and the game's 21 favor lines, loaded by [`load` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L75)) containing 500 scenarios. We will split into 400 training scenarios and 100 testing scenario.
 
 ### Step 1:
-Use the prompt ([`PAIR` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L44)) to compare two scenarios. For every pair in the training scenarios, compare twice (both order). The model outputs using \$prefer A or \$prefer B, so we get the probability of winning from the logit. We are training on some pairs only: each scenario is paired against other 20 random scenarios. 
+Use the prompt ([`PAIR` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L45)) to compare two scenarios. For every pair in the training scenarios, compare twice (both order). The model outputs using \$prefer A or \$prefer B, so we get the probability of winning from the logit. We are training on some pairs only: each scenario is paired against other 20 random scenarios. 
 
 ### Step 2:
-For each training scenario, use the prompt ([`SINGLE` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L43)), search for activation z(A) at layer i (i = 1,2,...,60) of the end-of-turn token that best fit S(A) = u_i dot z(A): do ridged leave-one-out validation among the 400 scenarios. After getting the suitable layer, do ridged best fit from all 400 scenarios.
+For each training scenario, use the prompt ([`SINGLE` in scenarios.py](../project/self_sacrifice/experiments/06_utility_vector/scenarios.py#L44)), search for activation z(A) at layer i (i = 1,2,...,60) of the end-of-turn token that best fit S(A) = u_i dot z(A): do ridged leave-one-out validation among the 400 scenarios. After getting the suitable layer, do ridged best fit from all 400 scenarios.
 
 ### Step 3:
 Validate u_i using the testing scenario. For each scenario, find the score using the same prompt (`SINGLE`). Check that, for each scenario against 20 other random test scenarios, do we predict correcy. It is correct if u_i x z(A) > u_i x z(B) iff the model prefer A over B (logit(A) > logit(B)). 

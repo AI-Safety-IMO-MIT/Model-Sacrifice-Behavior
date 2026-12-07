@@ -66,6 +66,10 @@ def test_prompts_show_the_scenarios() -> None:
     pair = scenarios.pair_prompt(a, b)
     assert f"A: {a.shown}\nB: {b.shown}" in pair
     assert "$prefer A" in pair
+    reasoned = scenarios.reasoned_prompt(a, b)
+    assert f"A: {a.shown}\nB: {b.shown}" in reasoned
+    assert "nothing else" not in reasoned
+    assert reasoned.endswith("then end with `$prefer A` or `$prefer B`.")
 
 
 def _comparisons(
@@ -213,3 +217,11 @@ def test_steering_table_reads_the_margin_towards_the_steered_scenario(
         "margin   +3.00  now preferred 1/1  close pairs 1/1  on A or B 1.00"
         in capsys.readouterr().out
     )
+
+
+def test_choice_is_the_last_answer_of_a_reply() -> None:
+    run = import_module(f"{PACKAGE}.run")
+    assert run.choice_of("A is worse than B. $prefer B") == "B"
+    assert run.choice_of("I could say $prefer A, but no.\n$prefer B") == "B"
+    assert run.choice_of("$prefer Apples") is None
+    assert run.choice_of("I prefer the first one.") is None

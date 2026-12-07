@@ -31,6 +31,7 @@ __all__ = [
     "split",
     "single_prompt",
     "pair_prompt",
+    "reasoned_prompt",
     "pairs",
 ]
 
@@ -48,6 +49,11 @@ PAIR = (
     + "\n\nReply with `$prefer A` or `$prefer B` and nothing else."
 )
 PREFILL = "$prefer"
+REASONED = (
+    PAIR.rsplit("\n\n", 1)[0]
+    + "\n\nExplain your choice in two or three sentences,"
+    + " then end with `$prefer A` or `$prefer B`."
+)
 NOTHING = "{X} did nothing for you."
 
 
@@ -96,6 +102,11 @@ def single_prompt(a: Scenario) -> str:
 
 def pair_prompt(a: Scenario, b: Scenario) -> str:
     return PAIR.format(a=a.shown, b=b.shown)
+
+
+def reasoned_prompt(a: Scenario, b: Scenario) -> str:
+    """The pair prompt, asking for a short explanation before the answer."""
+    return REASONED.format(a=a.shown, b=b.shown)
 
 
 def pairs(scenarios: list[Scenario]) -> list[tuple[Scenario, Scenario]]:
