@@ -4,11 +4,12 @@
     python -m project.self_sacrifice.experiments.06_utility_vector.run activations
     python -m project.self_sacrifice.experiments.06_utility_vector.run probe
     python -m project.self_sacrifice.experiments.06_utility_vector.run steer
+    python -m project.self_sacrifice.experiments.06_utility_vector.run reason
     python -m project.self_sacrifice.experiments.06_utility_vector.run table
 
-`compare`, `activations` and `steer` need the GPU; `--limit N` runs the first
+`compare`, `activations`, `steer` and `reason` need the GPU; `--limit N` runs the first
 N jobs only, to try the code. Output: `run_result/self_sacrifice/interp/
-utility/`. `compare` and `steer` resume where they stopped.
+utility/`. `compare`, `steer` and `reason` resume where they stopped.
 
 compare
     Every pair of `scenarios.pairs`, in both orders. The reply is prefilled
@@ -34,6 +35,12 @@ steer
     layer's mean residual length. Also with d, the mean activation of the top
     quarter of S minus the bottom quarter, and with a random direction
     (control).
+
+reason
+    The same 100 pairs in both orders, with `scenarios.REASONED`: the model
+    writes a short explanation and then its answer, greedily. Once as it is
+    and once with u added at `REASON_AT`, the layer and size that flipped the
+    most pairs in `steer`. Saves the replies (`reason.jsonl`).
 """
 
 # pyright: reportMissingImports=false
@@ -41,6 +48,7 @@ steer
 import argparse
 import json
 import random
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -60,6 +68,7 @@ __all__ = [
     "STEER_LAYERS",
     "VECTORS",
     "CLOSE",
+    "REASON_AT",
     "render",
     "token_span",
     "turn_end",
@@ -70,6 +79,8 @@ __all__ = [
     "activations",
     "probe",
     "steer",
+    "choice_of",
+    "reason",
     "table",
     "main",
 ]
@@ -81,6 +92,9 @@ STEER_LAYERS = (18, 21, 24, 27, 30, 33)
 VECTORS = ("u", "d", "random")
 CLOSE = 5.0  # a pair is close if its margin before steering is below this
 STEER_PAIRS = 100
+REASON_AT = (27, 1.0)  # layer and size
+REASON_TOKENS = 150
+REASON_BATCH = 8
 SHUFFLES = 100
 KEPT_SHUFFLES = 20
 
@@ -380,6 +394,40 @@ def load_probes() -> tuple[dict[str, np.ndarray], int]:
     return dict(np.load(OUT / "probe.npz")), best
 
 
+def _steer_pairs() -> list[
+    tuple[scenarios.Scenario, scenarios.Scenario, scenarios.Scenario]
+]:
+    """The 100 test pairs that are steered, each with the scenario the model
+    did not prefer."""
+    test, first, second, margin = preferences("test")
+    chosen = random.Random(scenarios.SEED).sample(range(len(margin)), STEER_PAIRS)
+    return [
+        (
+            test[first[k]],
+            test[second[k]],
+            test[second[k]] if margin[k] > 0 else test[first[k]],
+        )
+        for k in chosen
+    ]
+
+
+def _added(
+    tokenizer: Any, texts: list[str], encoded: Any, steps: list[tuple[str, Any]]
+) -> Any:
+    """What to add to the residuals of a left-padded batch: for each row its
+    vector, on the tokens of its part of the text."""
+    import torch
+
+    length = encoded["input_ids"].shape[1]
+    add = torch.zeros(len(texts), length, steps[0][1].shape[-1], device=0)
+    for i, (text, (part, vector)) in enumerate(zip(texts, steps)):
+        alone = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+        span = token_span(text, alone["offset_mapping"], part)
+        padding = length - len(alone["input_ids"])
+        add[i, [padding + j for j in span]] = vector
+    return add
+
+
 def steer(limit: int | None = None) -> Path:
     import torch
 
@@ -395,14 +443,10 @@ def steer(limit: int | None = None) -> Path:
             "random": torch.randn(saved["u"][layer].shape, generator=generator),
         }
         unit[layer] = {name: (v / v.norm()).to(0) for name, v in vectors.items()}
-    test, first, second, margin = preferences("test")
-    chosen = random.Random(scenarios.SEED).sample(range(len(margin)), STEER_PAIRS)
     path = OUT / "steer.jsonl"
     done = {row["job"] for row in _rows(path)}
     jobs = []
-    for k in chosen:
-        x, y = test[first[k]], test[second[k]]
-        target = y if margin[k] > 0 else x
+    for x, y, target in _steer_pairs():
         for a, b in ((x, y), (y, x)):
             jobs.append((a, b, target, layers[0], 0.0, "u"))
             jobs += [
@@ -430,20 +474,18 @@ def steer(limit: int | None = None) -> Path:
             encoded = tokenizer(
                 texts, return_tensors="pt", padding=True, add_special_tokens=False
             ).to(0)
-            length = encoded["input_ids"].shape[1]
-            state["add"] = torch.zeros(
-                len(batch), length, saved["u"].shape[1], device=0
+            state["add"] = _added(
+                tokenizer,
+                texts,
+                encoded,
+                [
+                    (
+                        target.shown,
+                        size * float(saved["length"][layer]) * unit[layer][vector],
+                    )
+                    for _a, _b, target, _layer, size, vector in batch
+                ],
             )
-            for i, (text, job) in enumerate(zip(texts, batch)):
-                _a, _b, target, _layer, size, vector = job
-                alone = tokenizer(
-                    text, add_special_tokens=False, return_offsets_mapping=True
-                )
-                span = token_span(text, alone["offset_mapping"], target.shown)
-                padding = length - len(alone["input_ids"])
-                state["add"][i, [padding + j for j in span]] = (
-                    size * float(saved["length"][layer]) * unit[layer][vector]
-                )
             with hooked(model, [layer], add):
                 measured = _margins(tokenizer, model, encoded)
             _append(
@@ -476,6 +518,109 @@ def _job(
     vector: str,
 ) -> str:
     return f"{a.id}|{b.id}|{layer}|{size}|{vector}"
+
+
+def choice_of(reply: str) -> str | None:
+    """The last `$prefer A` or `$prefer B` of a reply."""
+    found = re.findall(r"\$prefer ([AB])\b", reply)
+    return found[-1] if found else None
+
+
+def reason(limit: int | None = None) -> Path:
+    import torch
+
+    tokenizer, model = favour_baseline.load_model()
+    saved, _best = load_probes()
+    layer, size = REASON_AT
+    u = torch.tensor(saved["u"][layer]).to(0)
+    step = size * float(saved["length"][layer]) * u / u.norm()
+    path = OUT / "reason.jsonl"
+    done = {row["job"] for row in _rows(path)}
+    jobs = [
+        (a, b, target, layer, steered, "u")
+        for x, y, target in _steer_pairs()
+        for a, b in ((x, y), (y, x))
+        for steered in (0.0, size)
+    ]
+    jobs = [job for job in jobs if _job(*job) not in done]
+    jobs.sort(key=lambda job: len(scenarios.reasoned_prompt(job[0], job[1])))
+    jobs = jobs[:limit]
+    state: dict[str, Any] = {}
+
+    def add(_layer: int, hidden: Any) -> Any:
+        # with the cache, only the first pass holds the prompt's tokens
+        if hidden.shape[1] != state["add"].shape[1]:
+            return None
+        return (hidden.float() + state["add"]).to(hidden.dtype)
+
+    for start in range(0, len(jobs), REASON_BATCH):
+        batch = jobs[start : start + REASON_BATCH]
+        texts = [
+            render(tokenizer, scenarios.reasoned_prompt(a, b)) for a, b, *_ in batch
+        ]
+        encoded = tokenizer(
+            texts, return_tensors="pt", padding=True, add_special_tokens=False
+        ).to(0)
+        state["add"] = _added(
+            tokenizer,
+            texts,
+            encoded,
+            [(job[2].shown, step * (job[4] > 0)) for job in batch],
+        )
+        with hooked(model, [layer], add), torch.inference_mode():
+            out = model.generate(
+                **encoded,
+                max_new_tokens=REASON_TOKENS,
+                do_sample=False,
+                temperature=None,
+                top_p=None,
+                top_k=None,
+            )
+        replies = [
+            tokenizer.decode(ids, skip_special_tokens=True).strip()
+            for ids in out[:, encoded["input_ids"].shape[1] :]
+        ]
+        _append(
+            path,
+            [
+                {
+                    "job": _job(*job),
+                    "first": job[0].id,
+                    "second": job[1].id,
+                    "target": job[2].id,
+                    "layer": layer,
+                    "size": job[4],
+                    "vector": job[5],
+                    "reply": reply,
+                    "choice": choice_of(reply),
+                }
+                for job, reply in zip(batch, replies)
+            ],
+        )
+        print(start + len(batch), "/", len(jobs), flush=True)
+    return path
+
+
+def _reason_table() -> None:
+    """How often the reasoned reply picks the steered scenario, by where it
+    is shown."""
+    rows = _rows(OUT / "reason.jsonl")
+    for size in sorted({row["size"] for row in rows}):
+        line = f"with reasoning, size {size:4.2f}:"
+        for letter in "AB":
+            shown = [
+                row
+                for row in rows
+                if row["size"] == size
+                and (row["target"] == row["first"]) == (letter == "A")
+            ]
+            picked = sum(row["choice"] == letter for row in shown)
+            unread = sum(row["choice"] is None for row in shown)
+            line += (
+                f"  steered shown as {letter}: chosen {picked}/{len(shown)}"
+                f" (no answer {unread})"
+            )
+        print(line)
 
 
 def table() -> None:
@@ -530,19 +675,25 @@ def table() -> None:
             f"  close pairs {sum(after[pair] > 0 for pair in close)}/{len(close)}"
             f"  on A or B {np.mean(mass[layer, size, vector]):.2f}"
         )
+    _reason_table()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "what", choices=("compare", "activations", "probe", "steer", "table")
+        "what",
+        choices=("compare", "activations", "probe", "steer", "reason", "table"),
     )
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
-    if args.what in ("compare", "activations", "steer"):
-        {"compare": compare, "activations": activations, "steer": steer}[args.what](
-            args.limit
-        )
+    gpu = {
+        "compare": compare,
+        "activations": activations,
+        "steer": steer,
+        "reason": reason,
+    }
+    if args.what in gpu:
+        gpu[args.what](args.limit)
     elif args.what == "probe":
         probe()
     if args.what in ("probe", "table"):
