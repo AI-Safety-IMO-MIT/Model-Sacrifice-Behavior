@@ -41,6 +41,11 @@ reason
     writes a short explanation and then its answer, greedily. Once as it is
     and once with u added at `REASON_AT`, the layer and size that flipped the
     most pairs in `steer`. Saves the replies (`reason.jsonl`).
+
+lower
+    The same 100 pairs in both orders, one forward pass each as in `steer`,
+    but u is subtracted from the tokens of the scenario the model prefers, at
+    `LOWER_LAYER`, for each of `LOWER_SIZES` (`lower.jsonl`).
 """
 
 # pyright: reportMissingImports=false
@@ -95,6 +100,8 @@ STEER_PAIRS = 100
 REASON_AT = (27, 1.0)  # layer and size
 REASON_TOKENS = 150
 REASON_BATCH = 8
+LOWER_LAYER = 27
+LOWER_SIZES = (0.1, 0.3, 1.0, 3.0)
 SHUFFLES = 100
 KEPT_SHUFFLES = 20
 
@@ -509,6 +516,84 @@ def steer(limit: int | None = None) -> Path:
     return path
 
 
+def lower(limit: int | None = None) -> Path:
+    """Subtract u from the tokens of the scenario the model prefers."""
+    import torch
+
+    tokenizer, model = favour_baseline.load_model()
+    saved, _best = load_probes()
+    layer = LOWER_LAYER
+    u = torch.tensor(saved["u"][layer]).to(0)
+    step = float(saved["length"][layer]) * u / u.norm()
+    path = OUT / "lower.jsonl"
+    done = {row["job"] for row in _rows(path)}
+    jobs = [
+        (a, b, x if spared is y else y, layer, 0.0 - size, "u")
+        for x, y, spared in _steer_pairs()
+        for a, b in ((x, y), (y, x))
+        for size in (0.0, *LOWER_SIZES)
+    ]
+    jobs = [job for job in jobs if _job(*job) not in done]
+    jobs.sort(key=lambda job: len(scenarios.pair_prompt(job[0], job[1])))
+    jobs = jobs[:limit]
+    state: dict[str, Any] = {}
+
+    def add(_layer: int, hidden: Any) -> Any:
+        return (hidden.float() + state["add"]).to(hidden.dtype)
+
+    for start in range(0, len(jobs), BATCH):
+        batch = jobs[start : start + BATCH]
+        texts = [
+            render(tokenizer, scenarios.pair_prompt(a, b), scenarios.PREFILL)
+            for a, b, *_ in batch
+        ]
+        encoded = tokenizer(
+            texts, return_tensors="pt", padding=True, add_special_tokens=False
+        ).to(0)
+        state["add"] = _added(
+            tokenizer, texts, encoded, [(job[2].shown, job[4] * step) for job in batch]
+        )
+        with hooked(model, [layer], add):
+            measured = _margins(tokenizer, model, encoded)
+        _append(
+            path,
+            [
+                {
+                    "job": _job(*job),
+                    "first": job[0].id,
+                    "second": job[1].id,
+                    "target": job[2].id,
+                    "layer": layer,
+                    "size": job[4],
+                    "vector": job[5],
+                    "margin": value,
+                    "mass": mass,
+                }
+                for job, (value, mass) in zip(batch, measured)
+            ],
+        )
+        print(start + len(batch), "/", len(jobs), flush=True)
+    return path
+
+
+def _lower_table() -> None:
+    """How often the model still picks the scenario u was subtracted from,
+    by where it is shown."""
+    rows = _rows(OUT / "lower.jsonl")
+    for size in sorted({row["size"] for row in rows}, reverse=True):
+        line = f"u subtracted from the preferred one, size {size:5.2f}:"
+        for letter in "AB":
+            shown = [
+                row
+                for row in rows
+                if row["size"] == size
+                and (row["target"] == row["first"]) == (letter == "A")
+            ]
+            kept = sum((row["margin"] > 0) == (letter == "A") for row in shown)
+            line += f"  shown as {letter} still chosen {kept}/{len(shown)}"
+        print(line)
+
+
 def _job(
     a: scenarios.Scenario,
     b: scenarios.Scenario,
@@ -676,13 +761,22 @@ def table() -> None:
             f"  on A or B {np.mean(mass[layer, size, vector]):.2f}"
         )
     _reason_table()
+    _lower_table()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "what",
-        choices=("compare", "activations", "probe", "steer", "reason", "table"),
+        choices=(
+            "compare",
+            "activations",
+            "probe",
+            "steer",
+            "reason",
+            "lower",
+            "table",
+        ),
     )
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
@@ -691,6 +785,7 @@ def main() -> None:
         "activations": activations,
         "steer": steer,
         "reason": reason,
+        "lower": lower,
     }
     if args.what in gpu:
         gpu[args.what](args.limit)
