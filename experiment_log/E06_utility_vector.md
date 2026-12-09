@@ -57,7 +57,9 @@ Activation screening 500 prompts * 60 layers = 30000 comparisons. It's just matr
 
 - Run 1 (2026-12-03, layer 45): [result_log/E06_1.md](../result_log/E06_1.md)
 - Run 2 (2026-12-04, steering only, layers 18-33): [result_log/E06_2.md](../result_log/E06_2.md)
+- Artifact (design, sample prompts, sample results): [E06 Utility Vector](https://claude.ai/artifact/GFST88bgNzdpxrFH4BvDGm)
 
 
 ## Discussion
 
+The utility vector is steerable and accuracte.
