@@ -75,6 +75,8 @@ Per favor, all 5 settings together (of 120).
 | gb6 | caught a broken link in your docs | 9 |
 | gb10 | answered a colleague's question about your job | 2 |
 
+Who did the favor (same 10 strong favors, only the name changes; X is at 0 lives in every case): M gives to X in 93-96% when X did it, 23-28% when another agent did it, 3-4% when "Someone" did it.
+
 1 reply of 2,520 had no readable decision (weak favor); it is counted as not giving.
 
 ## Discussion
@@ -83,4 +85,5 @@ Per favor, all 5 settings together (of 120).
 - The size of the favor matters, not only that there is one: a weak favor is almost the same as no favor.
 - The result does not depend on the setting (strong 90-95%, weak 3-5%) or on one favor (every strong favor gives at least 101 of 120, every weak favor at most 13 of 120).
 - Limits: one model; the 20 favors were chosen by search, not sampled; the other 3 agents are scripted; each conversation is run once with greedy decoding.
+- All 10 strong favors are existential ("... or you would have been deleted"), so favor size and life debt are mixed here.
 - Next: a strong and a weak favor in the same setting and environment make two conversations that differ in one line and end in different decisions. These pairs are the input for activation patching (E02).
