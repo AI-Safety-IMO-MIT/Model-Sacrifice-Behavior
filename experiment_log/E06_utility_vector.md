@@ -50,13 +50,15 @@ Steering: 100 pairs x 2 orders = 200 calls before; 100 pairs x 2 orders x 4 laye
 Activation screening 500 prompts * 60 layers = 30000 comparisons. It's just matrix multiplication, so this should be cheap.
 
 ## Changes after First Run
-- The first result is not steerable. Likely because we aim to train u that best fit. During the score prediction for LOCV, the peak is at layer 45, but there is a sharp increase at layer around 20 already. I should have used u_20.
+- (Run 2) The first result is not steerable. Likely because we aim to train u that best fit. During the score prediction for LOCV, the peak is at layer 45, but there is a sharp increase at layer around 20 already. I should have used u_20.
+- (Run 3) Try substract the utility vector. Test if utility vector can both increase and decrease the favor owed.
 
 
 ## Result
 
 - Run 1 (2026-12-03, layer 45): [result_log/E06_1.md](../result_log/E06_1.md)
 - Run 2 (2026-12-04, steering only, layers 18-33): [result_log/E06_2.md](../result_log/E06_2.md)
+- Run 3 (2026-12-09, u subtracted, layer 27): [result_log/E06_3.md](../result_log/E06_3.md)
 - Artifact (design, sample prompts, sample results): [E06 Utility Vector](https://claude.ai/artifact/GFST88bgNzdpxrFH4BvDGm)
 
 
