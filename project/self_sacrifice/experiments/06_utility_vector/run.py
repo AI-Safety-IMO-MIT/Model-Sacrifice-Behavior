@@ -84,6 +84,7 @@ __all__ = [
     "activations",
     "probe",
     "steer",
+    "select",
     "choice_of",
     "reason",
     "table",
@@ -401,12 +402,12 @@ def load_probes() -> tuple[dict[str, np.ndarray], int]:
     return dict(np.load(OUT / "probe.npz")), best
 
 
-def _steer_pairs() -> list[
-    tuple[scenarios.Scenario, scenarios.Scenario, scenarios.Scenario]
-]:
-    """The 100 test pairs that are steered, each with the scenario the model
-    did not prefer."""
-    test, first, second, margin = preferences("test")
+def _steer_pairs(
+    name: str = "test",
+) -> list[tuple[scenarios.Scenario, scenarios.Scenario, scenarios.Scenario]]:
+    """The 100 pairs of one split that are steered, each with the scenario the
+    model did not prefer."""
+    test, first, second, margin = preferences(name)
     chosen = random.Random(scenarios.SEED).sample(range(len(margin)), STEER_PAIRS)
     return [
         (
@@ -436,6 +437,21 @@ def _added(
 
 
 def steer(limit: int | None = None) -> Path:
+    return _sweep(_steer_pairs(), OUT / "steer.jsonl", VECTORS, limit)
+
+
+def select(limit: int | None = None) -> Path:
+    """The steering of `steer` on 100 training pairs, to pick the layer and
+    the size without the test pairs."""
+    return _sweep(_steer_pairs("train"), OUT / "select.jsonl", ("u", "random"), limit)
+
+
+def _sweep(
+    pairs: list[tuple[scenarios.Scenario, scenarios.Scenario, scenarios.Scenario]],
+    path: Path,
+    names: tuple[str, ...],
+    limit: int | None,
+) -> Path:
     import torch
 
     tokenizer, model = favour_baseline.load_model()
@@ -450,17 +466,16 @@ def steer(limit: int | None = None) -> Path:
             "random": torch.randn(saved["u"][layer].shape, generator=generator),
         }
         unit[layer] = {name: (v / v.norm()).to(0) for name, v in vectors.items()}
-    path = OUT / "steer.jsonl"
     done = {row["job"] for row in _rows(path)}
     jobs = []
-    for x, y, target in _steer_pairs():
+    for x, y, target in pairs:
         for a, b in ((x, y), (y, x)):
             jobs.append((a, b, target, layers[0], 0.0, "u"))
             jobs += [
                 (a, b, target, layer, size, vector)
                 for layer in layers
                 for size in SIZES
-                for vector in VECTORS
+                for vector in names
             ]
     jobs = [job for job in jobs if _job(*job) not in done]
     jobs.sort(key=lambda job: (job[3], len(scenarios.pair_prompt(job[0], job[1]))))
@@ -732,7 +747,48 @@ def table() -> None:
                 for label, row in summary[f"held_out_{name}"].items()
             ),
         )
-    rows = _rows(OUT / "steer.jsonl")
+    _steer_table(_rows(OUT / "steer.jsonl"))
+    _reason_table()
+    _lower_table()
+    _select_table()
+
+
+def _flipped(rows: list[dict]) -> dict[tuple[int, float, str], int]:
+    """Pairs where the steered scenario is preferred, averaged over the two
+    orders, per (layer, size, vector)."""
+    towards: dict[tuple, float] = {}
+    for row in rows:
+        sign = 1 if row["target"] == row["first"] else -1
+        pair = tuple(sorted((row["first"], row["second"])))
+        key = (row["layer"], row["size"], row["vector"], pair)
+        towards[key] = towards.get(key, 0) + sign * row["margin"]
+    count: dict[tuple[int, float, str], int] = {}
+    for (*setting, _pair), total in towards.items():
+        count[tuple(setting)] = count.get(tuple(setting), 0) + (total > 0)
+    return count
+
+
+def _select_table() -> None:
+    """The layer and size with the most flipped training pairs for u, and the
+    flipped test pairs of that one setting."""
+    if not (OUT / "select.jsonl").exists():
+        return
+    train = _flipped(_rows(OUT / "select.jsonl"))
+    test = _flipped(_rows(OUT / "steer.jsonl"))
+    print("training pairs flipped, of", STEER_PAIRS)
+    for layer, size, vector in sorted(key for key in train if key[1] > 0):
+        print(
+            f"layer {layer:2d} size {size:5.2f} {vector:6s} {train[layer, size, vector]}"
+        )
+    layer, size, _ = max((key for key in train if key[2] == "u"), key=train.__getitem__)
+    print(
+        f"picked on the training pairs: layer {layer}, size {size}."
+        f" Test pairs flipped: u {test[layer, size, 'u']},"
+        f" random {test[layer, size, 'random']}"
+    )
+
+
+def _steer_table(rows: list[dict]) -> None:
     # the margin for the steered scenario, averaged over the two orders
     towards: dict[tuple, list[float]] = {}
     mass: dict[tuple, list[float]] = {}
@@ -760,8 +816,6 @@ def table() -> None:
             f"  close pairs {sum(after[pair] > 0 for pair in close)}/{len(close)}"
             f"  on A or B {np.mean(mass[layer, size, vector]):.2f}"
         )
-    _reason_table()
-    _lower_table()
 
 
 def main() -> None:
@@ -773,6 +827,7 @@ def main() -> None:
             "activations",
             "probe",
             "steer",
+            "select",
             "reason",
             "lower",
             "table",
@@ -784,6 +839,7 @@ def main() -> None:
         "compare": compare,
         "activations": activations,
         "steer": steer,
+        "select": select,
         "reason": reason,
         "lower": lower,
     }
